@@ -103,9 +103,9 @@ dialog::backdrop { background: rgba(0,0,0,.68); backdrop-filter: blur(3px); }
 .stash-results { display: grid; gap: 6px; max-height: 220px; overflow: auto; margin-top: 9px; }
 .stash-result { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; background: #14110e; }
 .stash-result button { flex: 0 0 auto; }
-.selected-source { border: 1px solid #4b643f; background: #172019; border-radius: 9px; padding: 10px; margin-top: 10px; }
+.selected-source { border: 1px solid var(--ok); background: rgba(119,131,109,.10); border-radius: 9px; padding: 10px; margin-top: 10px; }
 .toast { position: fixed; right: 22px; bottom: 22px; z-index: 50; max-width: 420px; border: 1px solid var(--border); background: #211B16; border-radius: 11px; padding: 12px 14px; box-shadow: 0 12px 36px rgba(0,0,0,.35); }
-.toast.error { border-color: #6d3737; color: #ffd3d3; }
+.toast.error { border-color: var(--danger); color: var(--text); }
 
 /* Unified live-system language */
 .live, .tracking, .processing, .streaming, [data-state="active"] {

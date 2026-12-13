@@ -241,21 +241,30 @@ None of these control-room layers performs fetches, POSTs, shell execution, revi
 
 Person Studio bruger Kalivs farveroller. Kilden er ModelRigs
 `assets/design/kaliv-ui-guide/kaliv-ui-tokens.json`; BodyRig har værdierne i
-`:root` i `bodyrig/ui/styles.css`, og `tests/test_ui_brand_identity.py` holder dem
-fast.
+`:root` i `bodyrig/ui/styles.css`.
 
 - **Ember** (guld: `--ember`, `--ember-fill`, `--on-ember`) står for identitet,
   body authority og vedvarende tilstand. `--accent` peger på Ember.
 - **Signal** (blå: `--signal*`) står for live tracking, inferens og
-  runtime-aktivitet. Signal findes ikke i Kalivs tokenfil; rollen er BodyRigs egen.
+  runtime-aktivitet, og for den aktuelle form i personlighedsmatricen. Signal findes
+  ikke i Kalivs tokenfil; rollen er BodyRigs egen.
+- Tilstande har deres egen rolle og låner ikke accentens farve: aktiv/valgt er Ember,
+  godkendt (`verified`, `pass`, `saved`) er `--ok`, forældet eller undervejs
+  (`legacy`, `saving`) er Kalivs `warn` (`#A08050`), og "kræver handling", `blocked`
+  og `invalid` er `--danger` — i topologien som i HUD og Mission Control.
 - `person_studio_futuristic.css` er control room-laget: gradienter, glas og glød.
   Det indlæses sidst og må ikke gendeklarere farverollerne. Det gjorde det indtil
   december 2026 (teal på `:root`), så Person Studio afveg fra resten af Kaliv, mens
   testen af `styles.css` var grøn.
-- Tilstande har deres egen rolle og låner ikke accentens farve: aktiv/valgt er Ember,
-  godkendt (`verified`, `pass`) er `--ok`, forældet (`legacy`) er Kalivs `warn`
-  (`#A08050`), og "kræver handling" er `--danger` — i topologien som i HUD og
-  Mission Control.
-- Kun `styles.css` deklarerer rollerne. En ny komponentfil bruger `var(--…)` eller en
-  af tokenværdierne; den tidligere teal accent må ikke komme tilbage. Begge dele er
-  tests i `tests/test_ui_brand_identity.py`.
+
+`tests/test_ui_brand_identity.py` holder kontrakten:
+
+- Hver rolle deklareres præcis én gang, på `:root` i `styles.css`, med den rigtige
+  værdi. Det gælder på tværs af alle stylesheets, `<style>`-elementer og
+  `style`-attributter, så en senere deklaration ikke kan vinde kaskaden.
+- JavaScript sætter hverken en rolle eller en farve. En tilstands farve hører til en
+  klasse i et stylesheet.
+- Hver farve i `bodyrig/ui` er en Kaliv-rolle, en Signal-rolle eller sort/hvid (skygger
+  og overlays), skrevet som hex eller `rgb()`/`rgba()`. Farvenavne, `hsl()`, `oklch()`,
+  `color()`, `color-mix()` og lignende afvises, fordi de ikke kan holdes op mod en liste.
+  Der er ingen undtagelser; en ny farve kræver en ny rolle.

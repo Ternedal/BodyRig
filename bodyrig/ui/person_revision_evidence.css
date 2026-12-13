@@ -38,7 +38,7 @@
 .person-revision-evidence-review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .person-revision-evidence-check{padding:7px 8px;border-radius:8px;font-size:11px;border:1px solid rgba(168,157,144,.14);background:rgba(255,255,255,.025)}
 .person-revision-evidence-check.pass{border-color:rgba(119,131,109,.8);color:#f3efe6}
-.person-revision-evidence-check.fail{border-color:rgba(201,107,93,.3);color:#ffc1c1}
+.person-revision-evidence-check.fail{border-color:rgba(201,107,93,.8);color:var(--danger)}
 .person-revision-evidence-section audio{margin-top:3px}
 @media(max-width:760px){
   .person-revision-evidence-dialog{width:calc(100vw - 18px);max-height:92vh}

@@ -7,7 +7,7 @@
   border-radius:16px;
   overflow:hidden;
   background:
-    radial-gradient(circle at 50% 44%,rgba(89,174,224,.10),transparent 38%),
+    radial-gradient(circle at 50% 44%,rgba(72,199,255,.10),transparent 38%),
     linear-gradient(180deg,#171411,#120e0a);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.025);
 }
@@ -65,7 +65,7 @@
 }
 .matrix-compare-control select:focus{
   border-color:#857a6c;
-  box-shadow:0 0 0 2px rgba(105,188,233,.10);
+  box-shadow:0 0 0 2px rgba(72,199,255,.10);
 }
 .matrix-ring-tabs{
   display:inline-flex;
@@ -87,7 +87,7 @@
 .matrix-ring-tab.active{
   color:#f3efe6;
   background:#2a2521;
-  box-shadow:inset 0 0 0 1px rgba(104,190,236,.28);
+  box-shadow:inset 0 0 0 1px rgba(72,199,255,.28);
 }
 .matrix-stage{
   display:grid;
@@ -117,8 +117,8 @@
 .matrix-neutral-circle{fill:none;stroke:#857a6c;stroke-width:1.3;stroke-dasharray:4 5}
 .matrix-spoke{stroke:#2a2521;stroke-width:.8}
 .matrix-current-shape{
-  fill:rgba(92,184,235,.18);
-  stroke:#69bce9;
+  fill:rgba(72,199,255,.18);
+  stroke:#48C7FF;
   stroke-width:2.1;
   stroke-linejoin:round;
 }
@@ -130,14 +130,14 @@
   stroke-linejoin:round;
 }
 .matrix-node{
-  fill:#8dd2f7;
+  fill:#73D6FF;
   stroke:#14110e;
   stroke-width:1.5;
   cursor:grab;
   transition:r .12s ease,fill .12s ease;
 }
 .matrix-node.signature{fill:#f3efe6}
-.matrix-node.selected{fill:#fff;stroke:#69bce9;stroke-width:3}
+.matrix-node.selected{fill:#fff;stroke:#48C7FF;stroke-width:3}
 .matrix-node:hover{r:6}
 .matrix-label-line{stroke:#857a6c;stroke-width:.8}
 .matrix-label{
@@ -224,7 +224,7 @@
   line-height:1.55;
   color:#a89d90;
 }
-.matrix-delta-positive{color:#8dd2f7}
+.matrix-delta-positive{color:#73D6FF}
 .matrix-delta-negative{color:#a08050}
 .matrix-inspector-actions{
   display:grid;
@@ -256,10 +256,10 @@
 }
 .matrix-save-state[data-state="ready"]{color:#f3efe6}
 .matrix-save-state[data-state="ready"]::before{
-  background:#69bce9;
-  box-shadow:0 0 0 3px rgba(105,188,233,.12);
+  background:#48C7FF;
+  box-shadow:0 0 0 3px rgba(72,199,255,.12);
 }
-.matrix-save-state[data-state="saved"]{color:#b8e2c6}
+.matrix-save-state[data-state="saved"]{color:#e9dfca}
 .matrix-save-state[data-state="saved"]::before{
   background:#77836d;
   box-shadow:0 0 0 3px rgba(119,131,109,.12);
@@ -316,7 +316,7 @@
   font-size:10px;
 }
 .matrix-legend-item{display:inline-flex;align-items:center;gap:6px}
-.matrix-legend-swatch{width:18px;height:2px;background:#69bce9}
+.matrix-legend-swatch{width:18px;height:2px;background:#48C7FF}
 .matrix-legend-swatch.baseline{height:0;border-top:2px dashed #a08050;background:transparent}
 .matrix-legend-swatch.neutral{height:0;border-top:1px dashed #857a6c;background:transparent}
 .matrix-raw-toggle{padding:7px 10px;font-size:11px}

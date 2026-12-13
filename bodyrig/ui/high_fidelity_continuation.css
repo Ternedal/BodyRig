@@ -75,10 +75,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hf-phase-chip.pass { border-color: rgba(119,131,109,.44); color: #a9d9b9; background: rgba(119,131,109,.07); }
+.hf-phase-chip.pass { border-color: rgba(119,131,109,.8); color: var(--text); background: rgba(119,131,109,.10); }
 .hf-phase-chip.required { border-color: rgba(72,199,255,.52); color: #73D6FF; background: rgba(72,199,255,.08); }
 .hf-phase-chip.blocked,
-.hf-phase-chip.invalid { border-color: rgba(201,107,93,.52); color: #f0aaaa; background: rgba(201,107,93,.07); }
+.hf-phase-chip.invalid { border-color: rgba(201,107,93,.52); color: var(--danger); background: rgba(201,107,93,.07); }
 .hf-command-grid {
   display: grid;
   grid-template-columns: minmax(0,1fr) minmax(0,1fr);
