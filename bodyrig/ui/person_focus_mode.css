@@ -21,13 +21,13 @@ body.person-focus-mode .person-view{
   transition:grid-template-columns .22s ease;
 }
 .person-hud-signal.focus.active{
-  color:#eafffb;
-  border-color:rgba(124,231,212,.38);
-  background:rgba(124,231,212,.08);
+  color:#f3efe6;
+  border-color:rgba(212,171,82,.38);
+  background:rgba(212,171,82,.08);
 }
 .person-hud-signal.focus.active .dot{
   background:var(--accent);
-  box-shadow:0 0 12px rgba(124,231,212,.62);
+  box-shadow:0 0 12px rgba(212,171,82,.62);
 }
 @media(max-width:900px){
   body.person-focus-mode .sidebar{display:none}

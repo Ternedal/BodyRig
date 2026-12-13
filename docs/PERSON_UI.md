@@ -236,3 +236,75 @@ Drift now also includes a read-only **Motor State v3** monitor sourced from the 
 
 None of these control-room layers performs fetches, POSTs, shell execution, review approval or activation; the underlying typed Person Studio/Drift controls remain the only action authority.
 
+
+## Visuelt udtryk
+
+Person Studio bruger Kalivs farveroller. Kilden er ModelRigs
+`assets/design/kaliv-ui-guide/kaliv-ui-tokens.json`; BodyRig har værdierne i
+`:root` i `bodyrig/ui/styles.css`.
+
+- **Ember** (guld: `--ember`, `--ember-fill`, `--on-ember`) står for identitet,
+  body authority og vedvarende tilstand. `--accent` peger på Ember.
+- **Signal** (blå: `--signal*`) står for live tracking, inferens og
+  runtime-aktivitet, og for den aktuelle form i personlighedsmatricen. Signal findes
+  ikke i Kalivs tokenfil; rollen er BodyRigs egen.
+- Tilstande har deres egen rolle og låner ikke accentens farve: aktiv/valgt er Ember,
+  godkendt (`verified`, `pass`, `saved`) er `--ok`, forældet eller undervejs
+  (`legacy`, `saving`) er Kalivs `warn` (`#A08050`), og "kræver handling", `blocked`
+  og `invalid` er `--danger` — i topologien som i HUD og Mission Control.
+- HUD'ens opmærksomhedssignal har to tilstande, der skal kunne skelnes uden
+  bevægelse: drift, der er set (`.attention.active`), har tekst i `--danger` og en
+  svag kant; drift, der ikke er set (`.attention.has-new`), har tekst i `--text`,
+  stærkere kant og glød. Pulsen på prikken kommer oveni, og kun hvor
+  `prefers-reduced-motion` tillader det. Teksten selv siger også forskellen
+  ("· NY 2"), så tilstanden hænger ikke på farve alene; testen holder også det.
+  Tekstfarven for ny drift er den samme som for et almindeligt aktivt signal; de to
+  skilles af teksten, af gløden og af kantens og prikkens farve (`--danger` mod guld).
+- Gemmetilstanden i personlighedsmatricen har fire tilstande, og teksten har samme
+  rolle som prikken: ikke gemt arver tekstfarven, klar er Signal
+  (`--signal-light`), gemmer er `warn`, gemt er `--ok`.
+- `person_studio_futuristic.css` er control room-laget: gradienter, glas og glød.
+  Det indlæses sidst og må ikke gendeklarere farverollerne. Det gjorde det indtil
+  december 2026 (teal på `:root`), så Person Studio afveg fra resten af Kaliv, mens
+  testen af `styles.css` var grøn.
+
+`tests/test_ui_brand_identity.py` holder kontrakten:
+
+- Hver rolle deklareres præcis én gang, på `:root` i `styles.css`, med den rigtige
+  værdi. Det gælder på tværs af alle stylesheets, `<style>`-elementer og
+  `style`-attributter, så en senere deklaration ikke kan vinde kaskaden.
+- Scripts når kun præsentationen gennem en lukket liste. En tilstands farve hører til
+  en klasse i et stylesheet, så et script må røre `element.style.<egenskab>` for de
+  få layout-egenskaber, der står i `SCRIPT_STYLE_PROPERTIES`, og intet andet. Det
+  betyder blandt andet: ikke `.style[...]`, ikke style-objektet i en variabel eller
+  taget ud med `const {style} = …`, ikke `setProperty` eller `cssText`, ikke
+  attributnavne som `fill` og `style` som streng eller nøgle (uanset store og små
+  bogstaver), ikke stylesheets eller scripts indlæst fra script, ikke tegning på et
+  canvas, og ikke de gamle farveegenskaber på `<body>`. Et script nævner slet ikke
+  ordet farve (`color`/`colour`). Det gælder `.js`-filer, `<script>`-elementer,
+  `on*`-attributter og `javascript:`-adresser. Markup, et script bygger, læses som
+  CSS, så dens `style`- og farveattributter skal være fast tekst.
+- Det ene `<style>`-element, et script opretter (`personality_workspace.js`, til den
+  indlejrede ramme), læses som CSS og holdes som resten.
+- Sider læses to gange: af en HTML-parser, der ved, hvad et tag og en attribut er
+  (et `>` i en citeret værdi, store bogstaver, `&#x6d;` for et m), og som tekst. Det,
+  en af læserne finder, holdes mod kontrakten. Deler de to en side forskelligt, bliver
+  siden afvist.
+- CSS læses med strenge og `url(…)` holdt hele, så en regel ikke kan gemmes mellem to
+  strenge med `/*` og `*/`. En backslash uden for en streng afvises, fordi den kan
+  stave et hvilket som helst navn (`\6d agenta` er `magenta`). En regel, der har
+  indlejrede regler, får også sine egne deklarationer læst (`.a { color: …; & span { … } }`).
+  Kun det, CSS selv regner for whitespace, tæller som whitespace; et hårdt mellemrum
+  (U+00A0) uden for en streng afvises, fordi en browser læser det som en del af navnet.
+- Sider indlæser kun stylesheets og scripts, der er filer i `bodyrig/ui`. Det, der
+  hentes andre steder fra, bliver ikke læst af kontrakten.
+- Hvad testen ikke kan se: et navn, der først sættes sammen, når scriptet kører
+  (`element["st" + "yle"]`, en streng-escape, et navn fra data), eller kode, der hentes
+  og køres under kørslen. Kontrakten skal stoppe en ny palet,
+  der kommer af vane, ikke en, der er sat ind med vilje. Læseren er testens egen og
+  ikke en browsers: den er fælles for BodyRig og VoiceRig, og en skrivemåde, den læser
+  forkert, rettes dér, ét sted.
+- Hver farve i `bodyrig/ui` er en Kaliv-rolle, en Signal-rolle eller sort/hvid (skygger
+  og overlays), skrevet som hex eller `rgb()`/`rgba()`. Farvenavne, `hsl()`, `oklch()`,
+  `color()`, `color-mix()` og lignende afvises, fordi de ikke kan holdes op mod en liste.
+  Der er ingen undtagelser; en ny farve kræver en ny rolle.
