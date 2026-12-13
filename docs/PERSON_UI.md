@@ -252,6 +252,10 @@ fast.
   Det indlæses sidst og må ikke gendeklarere farverollerne. Det gjorde det indtil
   december 2026 (teal på `:root`), så Person Studio afveg fra resten af Kaliv, mens
   testen af `styles.css` var grøn.
+- Tilstande har deres egen rolle og låner ikke accentens farve: aktiv/valgt er Ember,
+  godkendt (`verified`, `pass`) er `--ok`, forældet (`legacy`) er Kalivs `warn`
+  (`#A08050`), og "kræver handling" er `--danger` — i topologien som i HUD og
+  Mission Control.
 - Kun `styles.css` deklarerer rollerne. En ny komponentfil bruger `var(--…)` eller en
   af tokenværdierne; den tidligere teal accent må ikke komme tilbage. Begge dele er
   tests i `tests/test_ui_brand_identity.py`.
