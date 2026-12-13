@@ -1,4 +1,6 @@
 import re
+from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,8 +81,9 @@ ALLOWED_COLOURS = {**KALIV_COLOURS, **SIGNAL_COLOURS, **SHADOW_AND_OVERLAY}
 # --- CSS reading for the colour contract -------------------------------------
 # The same helpers are used, word for word, by BodyRig's and VoiceRig's UI
 # contract tests. They read CSS the way a browser would for this purpose:
-# comments are dropped, at-rules that group rules are entered, and a rule is a
-# selector with a list of declarations.
+# strings and url(…) are kept whole, a comment outside them is a space,
+# at-rules that group rules are entered, and a rule is a selector with a list
+# of declarations.
 
 CSS_NAMED_COLOURS = frozenset("""
 aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown
@@ -110,67 +113,110 @@ COLOUR_FUNCTIONS_REFUSED = frozenset(
 )
 
 
-def css_without_comments(css: str) -> str:
-    return re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+UNQUOTED_URL = re.compile(r"url\(\s*(?![\"'\s])", flags=re.IGNORECASE)
 
 
-def css_declarations(body: str) -> list[tuple[str, str]]:
-    """`a: b; c: d` as [(a, b), (c, d)], splitting only on top-level semicolons."""
-    parts: list[str] = []
-    depth = 0
-    quote = ""
-    current = ""
-    for char in body:
-        if quote:
-            current += char
-            if char == quote:
-                quote = ""
-            continue
+def css_read(css: str) -> tuple[str, str]:
+    """(the CSS with every comment made a space, the same with the inside of strings and url(…) blanked).
+
+    This is how a browser divides the text, as far as the contract needs it.
+    A comment is not a comment inside a quoted string or an unquoted url(…),
+    so a rule cannot be hidden between two strings that hold /* and */. A
+    comment elsewhere separates what stands on either side of it, so it
+    becomes a space and not nothing. And a backslash can spell any name
+    (\\6d agenta is magenta, --\\62 g is --bg), so outside a quoted string it
+    is refused, as is a string or a comment that is never closed.
+    """
+    clean: list[str] = []
+    shape: list[str] = []
+    position = 0
+    while position < len(css):
+        char = css[position]
+        unquoted_url = char in "uU" and UNQUOTED_URL.match(css, position)
         if char in "\"'":
-            quote = char
-        elif char == "(":
+            end = position + 1
+            while end < len(css) and css[end] != char:
+                if css[end] == "\n":
+                    raise ValueError(f"a string is not closed on its line: {css[position:position + 40]!r}")
+                end += 2 if css[end] == "\\" else 1
+            if end >= len(css):
+                raise ValueError(f"a string is never closed: {css[position:position + 40]!r}")
+            clean.append(css[position:end + 1])
+            shape.append(char + "\0" * (end - position - 1) + char)
+            position = end + 1
+        elif unquoted_url and (position == 0 or not re.match(r"[\w-]", css[position - 1])):
+            end = css.find(")", position)
+            if end == -1 or "\\" in css[position:end]:
+                raise ValueError(f"a url(…) that cannot be read: {css[position:position + 40]!r}")
+            clean.append(css[position:end + 1])
+            shape.append("url(" + "\0" * (end - position - 4) + ")")
+            position = end + 1
+        elif css.startswith("/*", position):
+            end = css.find("*/", position + 2)
+            if end == -1:
+                raise ValueError(f"a comment is never closed: {css[position:position + 40]!r}")
+            clean.append(" " * (end + 2 - position))
+            shape.append(" " * (end + 2 - position))
+            position = end + 2
+        elif char == "\\":
+            raise ValueError(f"a backslash outside a quoted string: {css[max(0, position - 20):position + 20]!r}")
+        else:
+            clean.append(char)
+            shape.append(char)
+            position += 1
+    return "".join(clean), "".join(shape)
+
+
+def _declarations(clean: str, shape: str) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    start = 0
+    depth = 0
+    for position in range(len(shape) + 1):
+        char = shape[position] if position < len(shape) else ";"
+        if char == "(":
             depth += 1
         elif char == ")":
             depth = max(0, depth - 1)
-        elif char == ";" and depth == 0:
-            parts.append(current)
-            current = ""
-            continue
-        current += char
-    parts.append(current)
-    found = []
-    for part in parts:
-        name, colon, value = part.partition(":")
-        if colon and name.strip():
-            found.append((name.strip().lower() if not name.strip().startswith("--") else name.strip(), " ".join(value.split())))
+        if (char == ";" and depth == 0) or position == len(shape):
+            colon = shape.find(":", start, position)
+            name = clean[start:colon].strip() if colon != -1 else ""
+            if name:
+                value = " ".join(clean[colon + 1:position].split())
+                found.append((name if name.startswith("--") else name.lower(), value))
+            start = position + 1
     return found
+
+
+def css_declarations(body: str) -> list[tuple[str, str]]:
+    """`a: b; c: d` as [(a, b), (c, d)]; a semicolon or a colon inside a string or inside brackets divides nothing."""
+    return _declarations(*css_read(body))
 
 
 def css_rules(css: str) -> list[tuple[str, list[tuple[str, str]]]]:
     """Every rule in source order as (selector, declarations); grouping at-rules are entered."""
-    css = css_without_comments(css)
+    clean, shape = css_read(css)
     rules: list[tuple[str, list[tuple[str, str]]]] = []
 
-    def walk(text: str) -> None:
-        position = 0
+    def walk(start: int, stop: int) -> None:
+        position = start
         while True:
-            open_at = text.find("{", position)
+            open_at = shape.find("{", position, stop)
             if open_at == -1:
                 return
             depth = 1
             cursor = open_at + 1
-            while cursor < len(text) and depth:
-                depth += {"{": 1, "}": -1}.get(text[cursor], 0)
+            while cursor < stop and depth:
+                depth += {"{": 1, "}": -1}.get(shape[cursor], 0)
                 cursor += 1
-            prelude = " ".join(text[position:open_at].split())
-            body = text[open_at + 1:cursor - 1]
-            if "{" in body:
-                walk(body)
+            close_at = cursor - 1 if depth == 0 else stop
+            if "{" in shape[open_at + 1:close_at]:
+                walk(open_at + 1, close_at)
             else:
-                rules.append((prelude, css_declarations(body)))
+                prelude = " ".join(clean[position:open_at].split())
+                rules.append((prelude, _declarations(clean[open_at + 1:close_at], shape[open_at + 1:close_at])))
             position = cursor
 
-    walk(css)
+    walk(0, len(shape))
     return rules
 
 
@@ -181,6 +227,8 @@ def colours_in(value: str) -> tuple[list[str], list[str]]:
     value = re.sub(r"var\(\s*--[A-Za-z0-9_-]+\s*", "var(", value)
     literals: list[str] = []
     refused: list[str] = []
+    if "\\" in value:
+        refused.append("a backslash, which can spell any colour")
     for match in re.finditer(r"#([0-9A-Fa-f]+)\b", value):
         digits = match.group(1)
         if len(digits) in (3, 4):
@@ -212,17 +260,51 @@ def colours_in(value: str) -> tuple[list[str], list[str]]:
             refused.append(word)
     return literals, refused
 # --- markup reading -------------------------------------------------------------
-# Pages, and markup that scripts build, are read as text. The patterns follow
-# how a browser reads the same text: an end tag may carry whitespace and more
-# before its ">", an element left open runs to the end of the text, and an
-# attribute value may be quoted either way or not at all.
+# A page is read twice. Once by an HTML parser, which knows what a tag and an
+# attribute are: a ">" inside a quoted value does not end the tag, a name may
+# be written in any case, and &#x6d; is an m. And once as plain text, with
+# patterns that follow how a browser reads it, which is also how markup that a
+# script builds is read. What either reader finds is held to the contract, and
+# a page the two readers do not divide the same way is refused.
 
 COLOUR_ATTRIBUTES = ("fill", "stroke", "stop-color", "flood-color", "lighting-color", "color", "bgcolor")
 PRESENTATION_ATTRIBUTES = ("style",) + COLOUR_ATTRIBUTES
+BODY_COLOUR_ATTRIBUTES = ("text", "link", "vlink", "alink")
+
+
+class PageReader(HTMLParser):
+    """Start tags with their attributes, and the text of <style> and <script> elements."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tags: list[tuple[str, list[tuple[str, str]]]] = []
+        self.raw: dict[str, list[str]] = {"style": [], "script": []}
+        self._inside = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag, [(name, value or "") for name, value in attrs]))
+        if tag in self.raw:
+            self.raw[tag].append("")
+            self._inside = tag
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self._inside:
+            self._inside = ""
+
+    def handle_data(self, data: str) -> None:
+        if self._inside:
+            self.raw[self._inside][-1] += data
+
+
+def read_page(text: str) -> PageReader:
+    page = PageReader()
+    page.feed(text)
+    page.close()
+    return page
 
 
 def raw_text_elements(text: str, tag: str) -> list[str]:
-    """The contents of every <style> or <script> element in a text."""
+    """The contents of every <style> or <script> element in a text, read as text."""
     pattern = rf"<{tag}\b[^>]*>(.*?)(?:</{tag}(?=[\t\n\f\r />])[^>]*>|\Z)"
     return [match.group(1) for match in re.finditer(pattern, text, flags=re.DOTALL | re.IGNORECASE)]
 
@@ -230,7 +312,8 @@ def raw_text_elements(text: str, tag: str) -> list[str]:
 def attribute_values(text: str, names: tuple[str, ...] | str) -> list[tuple[str, str, bool]]:
     """(name, value, quoted) wherever a text sets one of the attributes: name="…", name='…' or name=….
 
-    `names` is a tuple of attribute names, or a pattern for them.
+    `names` is a tuple of attribute names, or a pattern for them. Names are
+    matched in any case. Values are as written; the caller decodes entities.
     """
     which = names if isinstance(names, str) else "|".join(re.escape(name) for name in names)
     pattern = rf"""(?<![\w$-])({which})\s*=\s*(?:\\?(["'])(.*?)\\?\2|([^\s"'`=<>\\]+))"""
@@ -240,13 +323,47 @@ def attribute_values(text: str, names: tuple[str, ...] | str) -> list[tuple[str,
     ]
 
 
-def markup_css_sources(name: str, text: str) -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
-    """The CSS in a page, or in markup a script builds: <style> elements, style attributes, colour attributes."""
+def page_problems(text: str) -> list[str]:
+    """What makes a page read differently to the two readers, or end a script where it does not seem to."""
+    problems: list[str] = []
+    parsed = read_page(text)
+    for tag in ("script", "style"):
+        as_text = len(re.findall(rf"<{tag}\b", text, flags=re.IGNORECASE))
+        if as_text != len(parsed.raw[tag]):
+            problems.append(f"{as_text} <{tag}> start tags in the text, {len(parsed.raw[tag])} elements to the parser")
+    if any("<!--" in block for block in raw_text_elements(text, "script") + parsed.raw["script"]):
+        problems.append("a <script> holds '<!--', after which it need not end at the next </script>")
+    return problems
+
+
+def markup_css_sources(
+    name: str, text: str, page: bool = False
+) -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
+    """The CSS in a page, or in markup a script builds: <style> elements, style attributes, colour attributes.
+
+    Attribute values are read as written and with their entities decoded.
+    With `page`, the parser's reading is added, and with it the attributes
+    that only mean a colour on one element: <body text link vlink alink> and
+    <meta name="theme-color" content>.
+    """
     sources = [(f"{name} <style>", css_rules(block)) for block in raw_text_elements(text, "style")]
-    inline = [("style attribute", css_declarations(value)) for _, value, _ in attribute_values(text, ("style",))]
-    inline += [
-        (f"{attribute} attribute", [(attribute, value)]) for attribute, value, _ in attribute_values(text, COLOUR_ATTRIBUTES)
-    ]
+    inline: list[tuple[str, list[tuple[str, str]]]] = []
+    for _, value, _ in attribute_values(text, ("style",)):
+        inline += [("style attribute", css_declarations(reading)) for reading in sorted({value, unescape(value)})]
+    for attribute, value, _ in attribute_values(text, COLOUR_ATTRIBUTES):
+        inline += [(f"{attribute} attribute", [(attribute, reading)]) for reading in sorted({value, unescape(value)})]
+    if page:
+        parsed = read_page(text)
+        sources += [(f"{name} <style>, parsed", css_rules(block)) for block in parsed.raw["style"]]
+        for tag, attributes in parsed.tags:
+            names_a_colour = tag == "meta" and any(key == "name" and "color" in value.lower() for key, value in attributes)
+            for attribute, value in attributes:
+                if attribute == "style":
+                    inline.append(("style attribute, parsed", css_declarations(value)))
+                elif attribute in COLOUR_ATTRIBUTES or (tag == "body" and attribute in BODY_COLOUR_ATTRIBUTES):
+                    inline.append((f"{attribute} attribute, parsed", [(attribute, value)]))
+                elif names_a_colour and attribute == "content":
+                    inline.append(("meta content, parsed", [("content", value)]))
     if inline:
         sources.append((f"{name} attributes", inline))
     return sources
@@ -259,31 +376,60 @@ def markup_css_sources(name: str, text: str) -> list[tuple[str, list[tuple[str, 
 # are written, read from their text; it is not an analysis of what they do when
 # they run. Comments and strings are read like code, on purpose: in doubt, red.
 #
-# What a reading of the text cannot see: a script that hides the word, as in
-# element["st" + "yle"], or that is fetched and run from somewhere else at run
-# time. The contract is there to stop a second palette arriving by habit, not
-# to stop someone who sets out to defeat it.
+# What a reading of the text cannot see: a name that is put together when the
+# script runs (element["st" + "yle"], a string escape, a name that comes from
+# data), and code that is fetched and run from somewhere else. The contract is
+# there to stop a second palette arriving by habit, not to stop someone who
+# sets out to defeat it.
 
-STYLESHEET_APIS = (
+REFUSED_NAMES = (
+    # stylesheets made or changed from script
     "insertRule", "replaceSync", "adoptedStyleSheets", "CSSStyleSheet", "attributeStyleMap", "styleSheets",
-    "cssText", "setProperty",
+    "cssText", "cssRules", "setProperty", "registerProperty", "addModule",
+    # colour without CSS: rich-text commands, drawing on a canvas, and what <body> had before CSS
+    "execCommand", "getContext", "fillStyle", "strokeStyle", "vLink", "aLink",
 )
-RUNS_TEXT_AS_CODE = (r"(?<![\w$.])eval\s*\(", r"\bnew\s+Function\b", r"\bdocument\s*\.\s*write(?:ln)?\s*\(", r"\.\s*animate\s*\(")
+REFUSED_PATTERNS = (
+    (r"(?<![\w$.])eval\s*\(", "eval runs text as code"),
+    (r"\bnew\s+Function\b", "new Function runs text as code"),
+    (r"\bdocument\s*\.\s*write(?:ln)?\s*\(", "document.write puts markup on the page that is not read"),
+    (r"\.\s*animate\s*\(", ".animate() can set any property"),
+    (r"""\bset(?:Timeout|Interval)\s*\(\s*["'`]""", "a timer is given code as text"),
+    (r"(?<![\w$.])with\s*\(", "`with` reaches an element's style without naming the element"),
+    (r"""createElement(?:NS)?\s*\([^()]*["'`](?i:link|script|base|meta|canvas)["'`]\s*\)""",
+     "a script creates an element that loads, redirects or draws"),
+    (r"""["'`]\s*(?i:stylesheet)\s*["'`]""", "a script names a stylesheet to load"),
+    (r"\bbody\s*\.\s*(?:text|link|background)\s*=(?!=)", "the old colour properties of <body>"),
+    (r"""setAttribute(?:NS)?\s*\([^()]*["'`](?i:text|link|vlink|alink|background)["'`]\s*,""",
+     "the old colour attributes of <body>"),
+    (r"(?i:colou?r)", "a script says colour; the colour of a state belongs to a class in a stylesheet"),
+    (r"<!--", "an HTML comment opener in a script"),
+)
 
 
 def script_sources(folder: Path) -> list[tuple[str, str]]:
-    """Every piece of script in a UI folder: .js files, <script> elements and on*= handlers in pages."""
+    """Every piece of script in a UI folder.
+
+    .js files; and in pages, as both readers find them, <script> elements,
+    on*= handlers and javascript: addresses.
+    """
     found: list[tuple[str, str]] = []
     for path in sorted(folder.iterdir()):
         if path.suffix == ".js":
             found.append((path.name, path.read_text(encoding="utf-8")))
         elif path.suffix == ".html":
             text = path.read_text(encoding="utf-8")
-            for number, block in enumerate(raw_text_elements(text, "script"), 1):
+            parsed = read_page(text)
+            for number, block in enumerate(raw_text_elements(text, "script") + parsed.raw["script"], 1):
                 if block.strip():
                     found.append((f"{path.name} <script> {number}", block))
             for handler, value, _ in attribute_values(text, r"on[a-z]+"):
-                found.append((f"{path.name} {handler}=", value))
+                found.append((f"{path.name} {handler}=", unescape(value)))
+            for tag, attributes in parsed.tags:
+                for attribute, value in attributes:
+                    address = re.sub(r"[\t\n\r]", "", value).strip().lower()
+                    if attribute.startswith("on") or address.startswith("javascript:"):
+                        found.append((f"{path.name} <{tag} {attribute}>", value))
     return found
 
 
@@ -335,7 +481,8 @@ def script_offences(script: str, allowed_style_properties: frozenset[str]) -> li
     offences: list[str] = []
 
     # 1. The style object: `.style.<a property on the list>` and nothing else.
-    #    Not .style[…], not .style = …, not handing the object on, not a method.
+    #    Not .style[…], not .style = …, not handing the object on, not a method,
+    #    and not taken out of the element by destructuring.
     for match in re.finditer(r"(?:\?\.|\.)\s*style(?![\w$-])", script):
         after = script[match.end():match.end() + 60]
         member = re.match(r"\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)", after)
@@ -343,12 +490,18 @@ def script_offences(script: str, allowed_style_properties: frozenset[str]) -> li
             offences.append(f"the style object is used some other way than .style.<property>: .style{after[:28]!r}")
         elif member.group(1) not in allowed_style_properties:
             offences.append(f".style.{member.group(1)} is not a property a script may touch")
+    for group in re.finditer(r"(?<!\$)\{([^{}]*)\}", script):
+        if any(re.fullmatch(r"\s*style\s*(?:=(?!=).*)?", part, flags=re.DOTALL) for part in group.group(1).split(",")):
+            offences.append(f"`style` is taken out of an object by name: {group.group(0)[:40]!r}")
 
-    # 2. The names of attributes that carry style or colour, as a string or as
-    #    a key: setAttribute("fill", …), element["style"], {fill: …}, el("style").
+    # 2. The names of attributes that carry style or colour, in any case, as a
+    #    string or as a key: setAttribute("STYLE", …), element["style"],
+    #    {fill: …}, el("style").
     injected, unreadable = injected_stylesheets(script)
     offences += unreadable
-    literals = re.findall(r"""(["'`])(""" + "|".join(PRESENTATION_ATTRIBUTES) + r""")\1""", script)
+    literals = re.findall(
+        r"""(["'`])(""" + "|".join(PRESENTATION_ATTRIBUTES) + r""")\1""", script, flags=re.IGNORECASE
+    )
     for _, word in literals:
         if word != "style":
             offences.append(f'the attribute name "{word}" appears as a string')
@@ -360,16 +513,17 @@ def script_offences(script: str, allowed_style_properties: frozenset[str]) -> li
     for _, value, quoted in attribute_values(code, ("style",)):
         if quoted:
             code = code.replace(value, " ")
-    for match in re.finditer(r"(?<![\w$.-])(style|fill|stroke|color|bgcolor)\s*:(?!:)", code):
+    for match in re.finditer(r"(?<![\w$.-])(style|fill|stroke|color|bgcolor)\s*:(?!:)", code, flags=re.IGNORECASE):
         offences.append(f"`{match.group(1)}:` is a key or a label named like an attribute that carries style or colour")
 
-    # 3. Stylesheets made or changed from script, and text run as code.
-    for api in STYLESHEET_APIS:
-        if re.search(rf"(?<![\w$]){re.escape(api)}(?![\w$])", script):
-            offences.append(f"{api} is not something a script here may use")
-    for pattern in RUNS_TEXT_AS_CODE:
-        if re.search(pattern, script):
-            offences.append(f"a script matches /{pattern}/")
+    # 3. Other ways to a colour, a stylesheet or unread code.
+    for name in REFUSED_NAMES:
+        if re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", script):
+            offences.append(f"{name} is not something a script here may use")
+    for pattern, why in REFUSED_PATTERNS:
+        found = re.search(pattern, script)
+        if found:
+            offences.append(f"{why}: {found.group(0)[:40]!r}")
 
     # 4. Markup a script builds is read as CSS, so its style and colour
     #    attributes have to be fixed text: nothing interpolated, nothing joined,
@@ -385,7 +539,7 @@ def loaded_from_elsewhere(folder: Path, mount: str) -> list[str]:
     """Stylesheets, scripts and pages that are used without being files in this folder.
 
     The contract reads the files in the folder. What comes from anywhere else
-    is not read, so it may not be loaded.
+    is not read, so it may not be loaded. Pages are read by both readers.
     """
     def local(reference: str) -> bool:
         return reference.startswith(mount) and "/" not in reference[len(mount):] and (folder / reference[len(mount):]).is_file()
@@ -405,11 +559,22 @@ def loaded_from_elsewhere(folder: Path, mount: str) -> list[str]:
                 styles = re.search(r"""stylesheet|(?<![\w-])as\s*=\s*["']?style""", tag, flags=re.IGNORECASE)
                 if styles and not (targets and all(map(local, targets))):
                     found.append(f"{path.name}: {tag}")
+            for tag, attributes in read_page(text).tags:
+                values = dict(reversed(attributes))
+                styles = "stylesheet" in values.get("rel", "").lower() or values.get("as", "").lower() == "style"
+                if tag == "script" and "src" in values and not local(values["src"]):
+                    found.append(f"{path.name}: <script src={values['src']!r}>, as parsed")
+                if tag == "link" and styles and not local(values.get("href", "")):
+                    found.append(f"{path.name}: <link href={values.get('href', '')!r}>, as parsed")
+                if tag == "base":
+                    found.append(f"{path.name}: <base> moves every address on the page")
+                if "srcdoc" in values:
+                    found.append(f"{path.name}: srcdoc holds a page that is not read")
             if re.search(r"<base\b", text, flags=re.IGNORECASE):
                 found.append(f"{path.name}: <base> moves every address on the page")
         if path.suffix in {".html", ".js"} and re.search(r"(?<![\w$-])srcdoc\b", text, flags=re.IGNORECASE):
             found.append(f"{path.name}: srcdoc holds a page that is not read")
-        if re.search(r"@import\b", css_without_comments(text) if path.suffix == ".css" else text):
+        if re.search(r"@import\b", css_read(text)[0] if path.suffix == ".css" else text, flags=re.IGNORECASE):
             found.append(f"{path.name}: @import")
         if path.suffix in {".html", ".js"}:
             for match in re.finditer(r"(?<![\w$.])import\s*\(([^)]*)\)", text):
@@ -428,9 +593,9 @@ def loaded_from_elsewhere(folder: Path, mount: str) -> list[str]:
 def _css_sources() -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
     """Every place CSS can come from in bodyrig/ui, as (where, rules).
 
-    Stylesheets, <style> elements, style="" attributes in pages and in markup
-    that JavaScript builds, SVG presentation attributes, and the <style>
-    elements a script creates.
+    Stylesheets, <style> elements, style attributes in pages and in markup
+    that scripts build, colour attributes, and the <style> elements a script
+    creates. Pages are read by an HTML parser and as text; both readings count.
     """
     sources = []
     for path in sorted(UI.iterdir()):
@@ -438,7 +603,7 @@ def _css_sources() -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
         if path.suffix == ".css":
             sources.append((path.name, css_rules(text)))
         if path.suffix in {".html", ".js"}:
-            sources += markup_css_sources(path.name, text)
+            sources += markup_css_sources(path.name, text, page=path.suffix == ".html")
     for where, script in script_sources(UI):
         for css in injected_stylesheets(script)[0]:
             sources.append((f"{where} injected <style>", css_rules(css)))
@@ -511,6 +676,16 @@ def test_every_stylesheet_and_script_a_page_uses_is_a_file_in_this_folder() -> N
     assert loaded_from_elsewhere(UI, "/ui/") == []
 
 
+def test_pages_are_divided_the_same_way_by_both_readers() -> None:
+    """A page is read by an HTML parser and as text. Where the two see different elements, neither is trusted."""
+    problems = [
+        f"{path.name}: {problem}"
+        for path in sorted(UI.glob("*.html"))
+        for problem in page_problems(path.read_text(encoding="utf-8"))
+    ]
+    assert problems == []
+
+
 def test_the_one_injected_stylesheet_is_read() -> None:
     """personality_workspace.js styles the embedded frame; that CSS is held like any other."""
     injecting = {where: injected_stylesheets(script)[0] for where, script in script_sources(UI)}
@@ -545,6 +720,8 @@ def test_hud_attention_states_stay_apart_at_rest() -> None:
     assert by_selector[".person-hud-signal.active"]["border-color"] == "rgba(212,171,82,.28)"
     assert by_selector[".person-hud-signal.active .dot"]["background"] == "var(--accent)"
     assert by_selector[".person-hud-signal.attention.active .dot"]["background"] == "var(--danger)"
+    # And not by colour alone: the signal says in words that there is something new.
+    assert "` · NY ${attention.unseen}`" in (UI / "person_hud.js").read_text(encoding="utf-8")
     assert (
         "@media(prefers-reduced-motion:no-preference){.person-hud-signal.attention.has-new .dot{animation:" in hud
     ), "the pulse is extra, and only where motion is allowed"

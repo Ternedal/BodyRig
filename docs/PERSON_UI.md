@@ -257,8 +257,9 @@ Person Studio bruger Kalivs farveroller. Kilden er ModelRigs
   svag kant; drift, der ikke er set (`.attention.has-new`), har tekst i `--text`,
   stærkere kant og glød. Pulsen på prikken kommer oveni, og kun hvor
   `prefers-reduced-motion` tillader det. Teksten selv siger også forskellen
-  ("· NY 2"). Tekstfarven for ny drift er den samme som for et almindeligt aktivt
-  signal; de to skilles af kantens og prikkens farve (`--danger` mod guld).
+  ("· NY 2"), så tilstanden hænger ikke på farve alene; testen holder også det.
+  Tekstfarven for ny drift er den samme som for et almindeligt aktivt signal; de to
+  skilles af teksten, af gløden og af kantens og prikkens farve (`--danger` mod guld).
 - Gemmetilstanden i personlighedsmatricen har fire tilstande, og teksten har samme
   rolle som prikken: ikke gemt arver tekstfarven, klar er Signal
   (`--signal-light`), gemmer er `warn`, gemt er `--ok`.
@@ -274,18 +275,29 @@ Person Studio bruger Kalivs farveroller. Kilden er ModelRigs
   `style`-attributter, så en senere deklaration ikke kan vinde kaskaden.
 - Scripts når kun præsentationen gennem en lukket liste. En tilstands farve hører til
   en klasse i et stylesheet, så et script må røre `element.style.<egenskab>` for de
-  få layout-egenskaber, der står i `SCRIPT_STYLE_PROPERTIES`, og intet andet: ikke
-  `.style[...]`, ikke style-objektet i en variabel, ikke `setProperty` eller
-  `cssText`, ikke attributnavne som `fill` og `style` som streng eller nøgle, ikke
-  stylesheets lavet fra script. Det gælder `.js`-filer, `<script>`-elementer og
-  `on*`-attributter. Markup, et script bygger, læses som CSS, så dens `style`- og
-  farveattributter skal være fast tekst.
+  få layout-egenskaber, der står i `SCRIPT_STYLE_PROPERTIES`, og intet andet. Det
+  betyder blandt andet: ikke `.style[...]`, ikke style-objektet i en variabel eller
+  taget ud med `const {style} = …`, ikke `setProperty` eller `cssText`, ikke
+  attributnavne som `fill` og `style` som streng eller nøgle (uanset store og små
+  bogstaver), ikke stylesheets eller scripts indlæst fra script, ikke tegning på et
+  canvas, og ikke de gamle farveegenskaber på `<body>`. Et script nævner slet ikke
+  ordet farve (`color`/`colour`). Det gælder `.js`-filer, `<script>`-elementer,
+  `on*`-attributter og `javascript:`-adresser. Markup, et script bygger, læses som
+  CSS, så dens `style`- og farveattributter skal være fast tekst.
 - Det ene `<style>`-element, et script opretter (`personality_workspace.js`, til den
   indlejrede ramme), læses som CSS og holdes som resten.
+- Sider læses to gange: af en HTML-parser, der ved, hvad et tag og en attribut er
+  (et `>` i en citeret værdi, store bogstaver, `&#x6d;` for et m), og som tekst. Det,
+  en af læserne finder, holdes mod kontrakten. Deler de to en side forskelligt, bliver
+  siden afvist.
+- CSS læses med strenge og `url(…)` holdt hele, så en regel ikke kan gemmes mellem to
+  strenge med `/*` og `*/`. En backslash uden for en streng afvises, fordi den kan
+  stave et hvilket som helst navn (`\6d agenta` er `magenta`).
 - Sider indlæser kun stylesheets og scripts, der er filer i `bodyrig/ui`. Det, der
   hentes andre steder fra, bliver ikke læst af kontrakten.
-- Hvad testen ikke kan se: et script, der skjuler ordet (`element["st" + "yle"]`),
-  eller kode, der hentes og køres under kørslen. Kontrakten skal stoppe en ny palet,
+- Hvad testen ikke kan se: et navn, der først sættes sammen, når scriptet kører
+  (`element["st" + "yle"]`, en streng-escape, et navn fra data), eller kode, der hentes
+  og køres under kørslen. Kontrakten skal stoppe en ny palet,
   der kommer af vane, ikke en, der er sat ind med vilje.
 - Hver farve i `bodyrig/ui` er en Kaliv-rolle, en Signal-rolle eller sort/hvid (skygger
   og overlays), skrevet som hex eller `rgb()`/`rgba()`. Farvenavne, `hsl()`, `oklch()`,
