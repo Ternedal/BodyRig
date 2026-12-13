@@ -114,6 +114,11 @@ COLOUR_FUNCTIONS_REFUSED = frozenset(
 
 
 UNQUOTED_URL = re.compile(r"url\(\s*(?![\"'\s])", flags=re.IGNORECASE)
+# What CSS counts as whitespace: space, tab, line feed, carriage return, form
+# feed. Python's isspace(), strip() and split() count more (a no-break space,
+# an em space, a vertical tab, a line separator). To a browser those are part
+# of the name they stand next to.
+CSS_WHITESPACE = " \t\n\r\f"
 
 
 def css_read(css: str) -> tuple[str, str]:
@@ -125,7 +130,8 @@ def css_read(css: str) -> tuple[str, str]:
     comment elsewhere separates what stands on either side of it, so it
     becomes a space and not nothing. And a backslash can spell any name
     (\\6d agenta is magenta, --\\62 g is --bg), so outside a quoted string it
-    is refused, as is a string or a comment that is never closed.
+    is refused, as is a string or a comment that is never closed, and a
+    character that Python takes for whitespace and CSS does not.
     """
     clean: list[str] = []
     shape: list[str] = []
@@ -160,6 +166,8 @@ def css_read(css: str) -> tuple[str, str]:
             position = end + 2
         elif char == "\\":
             raise ValueError(f"a backslash outside a quoted string: {css[max(0, position - 20):position + 20]!r}")
+        elif char.isspace() and char not in CSS_WHITESPACE:
+            raise ValueError(f"whitespace that CSS does not count as whitespace: {css[max(0, position - 20):position + 20]!r}")
         else:
             clean.append(char)
             shape.append(char)
@@ -193,30 +201,49 @@ def css_declarations(body: str) -> list[tuple[str, str]]:
 
 
 def css_rules(css: str) -> list[tuple[str, list[tuple[str, str]]]]:
-    """Every rule in source order as (selector, declarations); grouping at-rules are entered."""
+    """Every block in source order as (prelude, its own declarations).
+
+    A block may hold declarations and other blocks side by side: a nested
+    rule (`.a { color: x; & span { … } }`), a conditional inside a rule, or a
+    margin box inside @page. A browser applies both, so both are read: the
+    block's own declarations, wherever they stand between the blocks it
+    holds, and then each of those blocks the same way. A block that only
+    groups others, like @media at the top level, has none of its own and is
+    not listed.
+    """
     clean, shape = css_read(css)
     rules: list[tuple[str, list[tuple[str, str]]]] = []
 
-    def walk(start: int, stop: int) -> None:
-        position = start
-        while True:
-            open_at = shape.find("{", position, stop)
-            if open_at == -1:
-                return
-            depth = 1
-            cursor = open_at + 1
-            while cursor < stop and depth:
-                depth += {"{": 1, "}": -1}.get(shape[cursor], 0)
-                cursor += 1
-            close_at = cursor - 1 if depth == 0 else stop
-            if "{" in shape[open_at + 1:close_at]:
-                walk(open_at + 1, close_at)
-            else:
-                prelude = " ".join(clean[position:open_at].split())
-                rules.append((prelude, _declarations(clean[open_at + 1:close_at], shape[open_at + 1:close_at])))
-            position = cursor
+    def walk(start: int, stop: int, prelude: str | None) -> None:
+        listed_at = len(rules)
+        own_clean: list[str] = []
+        own_shape: list[str] = []
+        item = start  # where the declaration, or the prelude of the next block, begins
+        cursor = start
+        holds_blocks = False
+        while cursor < stop:
+            if shape[cursor] == ";":
+                own_clean.append(clean[item:cursor + 1])
+                own_shape.append(shape[item:cursor + 1])
+                item = cursor + 1
+            elif shape[cursor] == "{":
+                depth = 1
+                end = cursor + 1
+                while end < stop and depth:
+                    depth += {"{": 1, "}": -1}.get(shape[end], 0)
+                    end += 1
+                walk(cursor + 1, end - 1 if depth == 0 else stop, " ".join(clean[item:cursor].split()))
+                holds_blocks = True
+                item = cursor = end
+                continue
+            cursor += 1
+        own_clean.append(clean[item:stop])
+        own_shape.append(shape[item:stop])
+        declarations = _declarations("".join(own_clean), "".join(own_shape))
+        if prelude is not None and (declarations or not holds_blocks):
+            rules.insert(listed_at, (prelude, declarations))
 
-    walk(0, len(shape))
+    walk(0, len(shape), None)
     return rules
 
 

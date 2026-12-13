@@ -292,13 +292,18 @@ Person Studio bruger Kalivs farveroller. Kilden er ModelRigs
   siden afvist.
 - CSS læses med strenge og `url(…)` holdt hele, så en regel ikke kan gemmes mellem to
   strenge med `/*` og `*/`. En backslash uden for en streng afvises, fordi den kan
-  stave et hvilket som helst navn (`\6d agenta` er `magenta`).
+  stave et hvilket som helst navn (`\6d agenta` er `magenta`). En regel, der har
+  indlejrede regler, får også sine egne deklarationer læst (`.a { color: …; & span { … } }`).
+  Kun det, CSS selv regner for whitespace, tæller som whitespace; et hårdt mellemrum
+  (U+00A0) uden for en streng afvises, fordi en browser læser det som en del af navnet.
 - Sider indlæser kun stylesheets og scripts, der er filer i `bodyrig/ui`. Det, der
   hentes andre steder fra, bliver ikke læst af kontrakten.
 - Hvad testen ikke kan se: et navn, der først sættes sammen, når scriptet kører
   (`element["st" + "yle"]`, en streng-escape, et navn fra data), eller kode, der hentes
   og køres under kørslen. Kontrakten skal stoppe en ny palet,
-  der kommer af vane, ikke en, der er sat ind med vilje.
+  der kommer af vane, ikke en, der er sat ind med vilje. Læseren er testens egen og
+  ikke en browsers: den er fælles for BodyRig og VoiceRig, og en skrivemåde, den læser
+  forkert, rettes dér, ét sted.
 - Hver farve i `bodyrig/ui` er en Kaliv-rolle, en Signal-rolle eller sort/hvid (skygger
   og overlays), skrevet som hex eller `rgb()`/`rgba()`. Farvenavne, `hsl()`, `oklch()`,
   `color()`, `color-mix()` og lignende afvises, fordi de ikke kan holdes op mod en liste.
