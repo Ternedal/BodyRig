@@ -211,6 +211,174 @@ def colours_in(value: str) -> tuple[list[str], list[str]]:
         if word.lower() in CSS_NAMED_COLOURS or word.lower() in CSS_SYSTEM_COLOURS:
             refused.append(word)
     return literals, refused
+# --- script reading for the colour contract ------------------------------------
+# A script may move, size and show things. The colour of a state belongs to a
+# class in a stylesheet. So what a script may do to presentation is a closed
+# list, and everything else is refused. This is a restriction on how scripts
+# are written, read from their text; it is not an analysis of what they do when
+# they run. Comments and strings are read like code, on purpose: in doubt, red.
+#
+# What a reading of the text cannot see: a script that hides the word, as in
+# element["st" + "yle"], or that is fetched and run from somewhere else at run
+# time. The contract is there to stop a second palette arriving by habit, not
+# to stop someone who sets out to defeat it.
+
+PRESENTATION_ATTRIBUTES = ("style", "fill", "stroke", "color", "stop-color", "flood-color", "lighting-color", "bgcolor")
+STYLESHEET_APIS = (
+    "insertRule", "replaceSync", "adoptedStyleSheets", "CSSStyleSheet", "attributeStyleMap", "styleSheets",
+    "cssText", "setProperty",
+)
+RUNS_TEXT_AS_CODE = (r"(?<![\w$.])eval\s*\(", r"\bnew\s+Function\b", r"\bdocument\s*\.\s*write(?:ln)?\s*\(", r"\.\s*animate\s*\(")
+
+
+def script_sources(folder: Path) -> list[tuple[str, str]]:
+    """Every piece of script in a UI folder: .js files, <script> elements and on*="" handlers in pages."""
+    found: list[tuple[str, str]] = []
+    for path in sorted(folder.iterdir()):
+        if path.suffix == ".js":
+            found.append((path.name, path.read_text(encoding="utf-8")))
+        elif path.suffix == ".html":
+            text = path.read_text(encoding="utf-8")
+            blocks = re.finditer(r"<script\b[^>]*>(.*?)</script>", text, flags=re.DOTALL | re.IGNORECASE)
+            for number, match in enumerate(blocks, 1):
+                if match.group(1).strip():
+                    found.append((f"{path.name} <script> {number}", match.group(1)))
+            for match in re.finditer(r"""\s(on[a-z]+)\s*=\s*(["'])(.*?)\2""", text, flags=re.DOTALL | re.IGNORECASE):
+                found.append((f"{path.name} {match.group(1)}=", match.group(3)))
+    return found
+
+
+def injected_stylesheets(script: str) -> tuple[list[str], list[str]]:
+    """(the CSS of every <style> element a script creates, what stops one of them being read).
+
+    One shape can be read: `const x = ….createElement("style")`, then at most
+    `x.id = …`, exactly one `x.textContent = `…`;` from a template with nothing
+    interpolated, and `….appendChild(x)`. Any other use of the element is
+    something this file cannot follow, and is reported.
+    """
+    css: list[str] = []
+    unreadable: list[str] = []
+    creations = re.findall(r"""createElement\(\s*(["'`])style\1\s*\)""", script)
+    bound = re.findall(
+        r"""(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[\w$.?]*createElement\(\s*(["'`])style\2\s*\)""", script
+    )
+    if len(bound) != len(creations):
+        unreadable.append("a <style> element is created without being bound to a name of its own")
+    for name, _ in bound:
+        templates: list[str] = []
+        for use in re.finditer(rf"""(?<![\w$.\"'`-]){re.escape(name)}(?![\w$\"'`-])""", script):
+            before = script[max(0, use.start() - 24):use.start()]
+            after = script[use.end():]
+            template = re.match(r"\s*\.\s*textContent\s*=\s*`([^`]*)`\s*;", after)
+            if template:
+                templates.append(template.group(1))
+            elif re.search(r"(?:const|let|var)\s+$", before) and re.match(r"\s*=\s*[\w$.?]*createElement\(", after):
+                continue
+            elif re.match(r"\s*\.\s*id\s*=(?!=)", after):
+                continue
+            elif re.search(r"appendChild\(\s*$", before) and re.match(r"\s*\)", after):
+                continue
+            elif re.match(r"""\s*=\s*\\?["']""", after):
+                continue  # style="…" in markup, which is read as CSS where the markup is read
+            else:
+                unreadable.append(f"the <style> element `{name}` is used in a way that cannot be followed: {after[:40]!r}")
+        if len(templates) != 1:
+            unreadable.append(f"the <style> element `{name}` is filled {len(templates)} times from a fixed template, not once")
+        elif "${" in templates[0]:
+            unreadable.append(f"the <style> element `{name}` is filled from a template with something interpolated")
+        else:
+            css.append(templates[0])
+    return css, unreadable
+
+
+def script_offences(script: str, allowed_style_properties: frozenset[str]) -> list[str]:
+    """Every way a script reaches presentation outside the closed list."""
+    offences: list[str] = []
+
+    # 1. The style object: `.style.<a property on the list>` and nothing else.
+    #    Not .style[…], not .style = …, not handing the object on, not a method.
+    for match in re.finditer(r"(?:\?\.|\.)\s*style(?![\w$-])", script):
+        after = script[match.end():match.end() + 60]
+        member = re.match(r"\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)", after)
+        if not member:
+            offences.append(f"the style object is used some other way than .style.<property>: .style{after[:28]!r}")
+        elif member.group(1) not in allowed_style_properties:
+            offences.append(f".style.{member.group(1)} is not a property a script may touch")
+
+    # 2. The names of attributes that carry style or colour, as a string or as
+    #    a key: setAttribute("fill", …), element["style"], {fill: …}, el("style").
+    injected, unreadable = injected_stylesheets(script)
+    offences += unreadable
+    literals = re.findall(r"""(["'`])(""" + "|".join(PRESENTATION_ATTRIBUTES) + r""")\1""", script)
+    for _, word in literals:
+        if word != "style":
+            offences.append(f'the attribute name "{word}" appears as a string')
+    if sum(1 for _, word in literals if word == "style") > len(injected):
+        offences.append('"style" appears as a string outside a <style> element that is read as CSS')
+    code = script
+    for template in injected:
+        code = code.replace(template, " ")
+    code = re.sub(r"<style[^>]*>.*?</style>", " ", code, flags=re.DOTALL | re.IGNORECASE)
+    code = re.sub(r"""style\s*=\s*\\?(["']).*?\1""", " ", code, flags=re.DOTALL)
+    for match in re.finditer(r"(?<![\w$.-])(style|fill|stroke|color|bgcolor)\s*:(?!:)", code):
+        offences.append(f"`{match.group(1)}:` is a key or a label named like an attribute that carries style or colour")
+
+    # 3. Stylesheets made or changed from script, and text run as code.
+    for api in STYLESHEET_APIS:
+        if re.search(rf"(?<![\w$]){re.escape(api)}(?![\w$])", script):
+            offences.append(f"{api} is not something a script here may use")
+    for pattern in RUNS_TEXT_AS_CODE:
+        if re.search(pattern, script):
+            offences.append(f"a script matches /{pattern}/")
+
+    # 4. Markup a script builds is read as CSS, so its style and colour
+    #    attributes have to be fixed text: nothing interpolated, nothing joined.
+    attribute = re.compile(
+        r"""(?<![\w$-])(""" + "|".join(PRESENTATION_ATTRIBUTES) + r""")\s*=\s*\\?(["'])(.*?)\\?\2""", flags=re.DOTALL
+    )
+    for match in attribute.finditer(script):
+        value = match.group(3)
+        if "${" in value or re.search(r"""["'`]\s*\+|\+\s*["'`]""", value):
+            offences.append(f'{match.group(1)}="…" in markup is put together at run time: {value[:40]!r}')
+    return offences
+
+
+def loaded_from_elsewhere(folder: Path, mount: str) -> list[str]:
+    """Stylesheets and scripts that are used without being files in this folder.
+
+    The contract reads the files in the folder. A stylesheet or a script that
+    comes from anywhere else is not read, so it may not be loaded.
+    """
+    def local(reference: str) -> bool:
+        return reference.startswith(mount) and "/" not in reference[len(mount):] and (folder / reference[len(mount):]).is_file()
+
+    found: list[str] = []
+    for path in sorted(folder.iterdir()):
+        if path.suffix not in {".html", ".css", ".js"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if path.suffix == ".html":
+            for tag in re.findall(r"<script\b[^>]*>", text, flags=re.IGNORECASE):
+                source = re.search(r"""\bsrc\s*=\s*(["'])(.*?)\1""", tag)
+                if source and not local(source.group(2)):
+                    found.append(f"{path.name}: <script src={source.group(2)!r}>")
+            for tag in re.findall(r"<link\b[^>]*>", text, flags=re.IGNORECASE):
+                target = re.search(r"""\bhref\s*=\s*(["'])(.*?)\1""", tag)
+                if re.search(r"stylesheet|\bas\s*=\s*[\"']?style", tag, flags=re.IGNORECASE) and not (target and local(target.group(2))):
+                    found.append(f"{path.name}: {tag}")
+        if re.search(r"@import\b", css_without_comments(text) if path.suffix == ".css" else text):
+            found.append(f"{path.name}: @import")
+        if path.suffix in {".html", ".js"}:
+            for match in re.finditer(r"(?<![\w$.])import\s*\(([^)]*)\)", text):
+                literal = re.fullmatch(r"""\s*(["'])(.*?)\1\s*""", match.group(1))
+                if not (literal and local(literal.group(2))):
+                    found.append(f"{path.name}: import({match.group(1).strip()[:50]})")
+            for match in re.finditer(r"""(?m)^\s*import\s+(?:[^"'`;]*?\sfrom\s+)?(["'])(.*?)\1""", text):
+                if not local(match.group(2)):
+                    found.append(f"{path.name}: import from {match.group(2)!r}")
+            if re.search(r"\bimportScripts\s*\(|\bnew\s+(?:Shared)?Worker\b", text):
+                found.append(f"{path.name}: a worker loads script of its own")
+    return found
 # --- end of the shared helpers ------------------------------------------------
 
 
@@ -218,7 +386,8 @@ def _css_sources() -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
     """Every place CSS can come from in bodyrig/ui, as (where, rules).
 
     Stylesheets, <style> elements, style="" attributes in pages and in markup
-    that JavaScript builds, and SVG presentation attributes.
+    that JavaScript builds, SVG presentation attributes, and the <style>
+    elements a script creates.
     """
     sources = []
     for path in sorted(UI.iterdir()):
@@ -240,6 +409,9 @@ def _css_sources() -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
             ]
             if inline:
                 sources.append((f"{path.name} attributes", inline))
+    for where, script in script_sources(UI):
+        for css in injected_stylesheets(script)[0]:
+            sources.append((f"{where} injected <style>", css_rules(css)))
     return sources
 
 
@@ -267,29 +439,108 @@ def test_brand_roles_are_declared_once_on_root_in_styles_css_with_the_kaliv_valu
         assert _normal(value) == _normal(BRAND_ROLES[name]), f"{name} is {value}"
 
 
-def test_javascript_does_not_set_a_brand_role() -> None:
+def test_scripts_do_not_set_a_brand_role() -> None:
     names = "|".join(re.escape(name) for name in sorted(BRAND_ROLES, key=len, reverse=True))
-    for path in sorted(UI.glob("*.js")):
-        text = path.read_text(encoding="utf-8")
-        assert not re.search(rf"(?<![\w-])({names})(?![\w-])\s*[:,]", text), path.name
-        assert not re.search(rf"""setProperty\(\s*["'`]({names})["'`]""", text), path.name
+    for where, script in script_sources(UI):
+        assert not re.search(rf"(?<![\w-])({names})(?![\w-])\s*[:,]", script), where
+        assert not re.search(rf"""["'`]({names})["'`]""", script), where
 
 
-def test_javascript_sets_no_colour_of_its_own() -> None:
-    """Scripts move and size things; the colour of a state belongs to a class in a stylesheet."""
-    colour_property = re.compile(
-        r"""\.style\.(color|background|backgroundColor|backgroundImage|border\w*Color|border|outline\w*|"""
-        r"""boxShadow|textShadow|fill|stroke|caretColor|accentColor|cssText)\s*=|"""
-        r"""setProperty\(\s*["'`](color|background\S*|border\S*|outline\S*|box-shadow|text-shadow|fill|stroke)["'`]|"""
-        r"""setAttribute\(\s*["'`](style|fill|stroke|stop-color|color)["'`]"""
-    )
-    offenders = [
-        f"{path.name}:{number}"
-        for path in sorted(UI.glob("*.js"))
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-        if colour_property.search(line)
+# What a script may touch on an element's style object: geometry and layout.
+# Nothing on this list can carry a colour, and nothing is on it that no script
+# uses.
+SCRIPT_STYLE_PROPERTIES = frozenset({
+    "width", "display", "flexWrap", "gap", "marginTop", "marginLeft", "padding", "borderRadius",
+    "fontWeight", "fontVariantNumeric",
+})
+
+
+def test_scripts_reach_presentation_only_through_the_closed_list() -> None:
+    """Scripts move and size things; the colour of a state belongs to a class in a stylesheet.
+
+    A list of the ways to set a colour from a script can always be got round by
+    the way that is not on it: .style["backgroundColor"], a style object in a
+    variable, Object.assign, an attribute set through a helper. So the list is
+    of what a script may do, and it is short.
+    """
+    sources = script_sources(UI)
+    offences = [
+        f"{where}: {offence}" for where, script in sources for offence in script_offences(script, SCRIPT_STYLE_PROPERTIES)
     ]
-    assert offenders == []
+    assert offences == []
+    touched = {
+        member
+        for _, script in sources
+        for member in re.findall(r"(?:\?\.|\.)\s*style\s*(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)", script)
+    }
+    assert touched == SCRIPT_STYLE_PROPERTIES, "a property on the list that no script touches is a leftover"
+
+
+def test_every_stylesheet_and_script_a_page_uses_is_a_file_in_this_folder() -> None:
+    """The contract reads this folder. What is loaded from anywhere else is not read."""
+    assert loaded_from_elsewhere(UI, "/ui/") == []
+
+
+def test_the_one_injected_stylesheet_is_read() -> None:
+    """personality_workspace.js styles the embedded frame; that CSS is held like any other."""
+    injecting = {where: injected_stylesheets(script)[0] for where, script in script_sources(UI)}
+    assert {where for where, css in injecting.items() if css} == {"personality_workspace.js"}
+    assert any(where == "personality_workspace.js injected <style>" and rules for where, rules in _css_sources())
+
+
+def test_hud_attention_states_stay_apart_at_rest() -> None:
+    """Drift that has been seen and drift that has not are two states of one HUD signal.
+
+    The pulse on the dot only runs where motion is allowed, so the two have to
+    differ without it: in the role of the text, in the strength of the border,
+    and in the glow. `has-new` comes last, so it wins where both classes are set.
+    """
+    hud = (UI / "person_hud.css").read_text(encoding="utf-8")
+    rules = css_rules(hud)
+    selectors = [selector for selector, _ in rules]
+    seen_at = selectors.index(".person-hud-signal.attention.active")
+    unseen_at = selectors.index(".person-hud-signal.attention.has-new")
+    assert selectors.count(".person-hud-signal.attention.active") == 1
+    assert selectors.count(".person-hud-signal.attention.has-new") == 1
+    assert seen_at < unseen_at
+    seen, unseen = dict(rules[seen_at][1]), dict(rules[unseen_at][1])
+    assert seen["color"] == "var(--danger)"
+    assert unseen["color"] == "var(--text)"
+    assert seen["border-color"] == "rgba(201,107,93,.34)"
+    assert unseen["border-color"] == "rgba(201,107,93,.58)"
+    assert "box-shadow" in unseen and "box-shadow" not in seen
+    # Unseen drift has the text colour of an ordinary active signal. What keeps
+    # those two apart is the colour of the border and of the dot: danger, not gold.
+    by_selector = {selector: dict(declarations) for selector, declarations in rules}
+    assert by_selector[".person-hud-signal.active"]["border-color"] == "rgba(212,171,82,.28)"
+    assert by_selector[".person-hud-signal.active .dot"]["background"] == "var(--accent)"
+    assert by_selector[".person-hud-signal.attention.active .dot"]["background"] == "var(--danger)"
+    assert (
+        "@media(prefers-reduced-motion:no-preference){.person-hud-signal.attention.has-new .dot{animation:" in hud
+    ), "the pulse is extra, and only where motion is allowed"
+
+
+def test_matrix_save_states_keep_a_text_role_each() -> None:
+    """Not saved, ready, saving and saved are four states of one line of text.
+
+    Each has the role of its own dot, so no two of them read the same: the
+    unsaved state inherits the text colour, ready is Signal, saved is ok and
+    saving is Kaliv's warn.
+    """
+    rules = css_rules((UI / "personality_matrix.css").read_text(encoding="utf-8"))
+    by_selector: dict[str, dict[str, str]] = {}
+    for selector, declarations in rules:
+        assert selector not in by_selector or not selector.startswith(".matrix-save-state"), selector
+        by_selector[selector] = dict(declarations)
+    assert "color" not in by_selector[".matrix-save-state"]
+    text = {state: by_selector[f'.matrix-save-state[data-state="{state}"]']["color"] for state in ("ready", "saved", "saving")}
+    dots = {
+        state: by_selector[f'.matrix-save-state[data-state="{state}"]::before']["background"].upper()
+        for state in ("ready", "saved", "saving")
+    }
+    assert text == {"ready": "var(--signal-light)", "saved": "var(--ok)", "saving": "#a08050"}
+    assert dots == {"ready": "#48C7FF", "saved": "#77836D", "saving": "#A08050"}
+    assert by_selector[".matrix-save-state::before"]["background"].upper() == "#857A6C"
 
 
 def test_person_studio_loads_the_brand_roles_first_and_the_skin_last() -> None:

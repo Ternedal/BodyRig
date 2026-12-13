@@ -254,17 +254,17 @@
   background:#857a6c;
   box-shadow:0 0 0 3px rgba(133,122,108,.10);
 }
-.matrix-save-state[data-state="ready"]{color:#f3efe6}
+.matrix-save-state[data-state="ready"]{color:var(--signal-light)}
 .matrix-save-state[data-state="ready"]::before{
   background:#48C7FF;
   box-shadow:0 0 0 3px rgba(72,199,255,.12);
 }
-.matrix-save-state[data-state="saved"]{color:#e9dfca}
+.matrix-save-state[data-state="saved"]{color:var(--ok)}
 .matrix-save-state[data-state="saved"]::before{
   background:#77836d;
   box-shadow:0 0 0 3px rgba(119,131,109,.12);
 }
-.matrix-save-state[data-state="saving"]{color:#e9dfca}
+.matrix-save-state[data-state="saving"]{color:#a08050}
 .matrix-save-state[data-state="saving"]::before{
   background:#a08050;
   box-shadow:0 0 0 3px rgba(160,128,80,.12);
