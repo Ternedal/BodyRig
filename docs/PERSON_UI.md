@@ -236,3 +236,22 @@ Drift now also includes a read-only **Motor State v3** monitor sourced from the 
 
 None of these control-room layers performs fetches, POSTs, shell execution, review approval or activation; the underlying typed Person Studio/Drift controls remain the only action authority.
 
+
+## Visuelt udtryk
+
+Person Studio bruger Kalivs farveroller. Kilden er ModelRigs
+`assets/design/kaliv-ui-guide/kaliv-ui-tokens.json`; BodyRig har værdierne i
+`:root` i `bodyrig/ui/styles.css`, og `tests/test_ui_brand_identity.py` holder dem
+fast.
+
+- **Ember** (guld: `--ember`, `--ember-fill`, `--on-ember`) står for identitet,
+  body authority og vedvarende tilstand. `--accent` peger på Ember.
+- **Signal** (blå: `--signal*`) står for live tracking, inferens og
+  runtime-aktivitet. Signal findes ikke i Kalivs tokenfil; rollen er BodyRigs egen.
+- `person_studio_futuristic.css` er control room-laget: gradienter, glas og glød.
+  Det indlæses sidst og må ikke gendeklarere farverollerne. Det gjorde det indtil
+  december 2026 (teal på `:root`), så Person Studio afveg fra resten af Kaliv, mens
+  testen af `styles.css` var grøn.
+- Kun `styles.css` deklarerer rollerne. En ny komponentfil bruger `var(--…)` eller en
+  af tokenværdierne; den tidligere teal accent må ikke komme tilbage. Begge dele er
+  tests i `tests/test_ui_brand_identity.py`.
