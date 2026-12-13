@@ -211,6 +211,47 @@ def colours_in(value: str) -> tuple[list[str], list[str]]:
         if word.lower() in CSS_NAMED_COLOURS or word.lower() in CSS_SYSTEM_COLOURS:
             refused.append(word)
     return literals, refused
+# --- markup reading -------------------------------------------------------------
+# Pages, and markup that scripts build, are read as text. The patterns follow
+# how a browser reads the same text: an end tag may carry whitespace and more
+# before its ">", an element left open runs to the end of the text, and an
+# attribute value may be quoted either way or not at all.
+
+COLOUR_ATTRIBUTES = ("fill", "stroke", "stop-color", "flood-color", "lighting-color", "color", "bgcolor")
+PRESENTATION_ATTRIBUTES = ("style",) + COLOUR_ATTRIBUTES
+
+
+def raw_text_elements(text: str, tag: str) -> list[str]:
+    """The contents of every <style> or <script> element in a text."""
+    pattern = rf"<{tag}\b[^>]*>(.*?)(?:</{tag}(?=[\t\n\f\r />])[^>]*>|\Z)"
+    return [match.group(1) for match in re.finditer(pattern, text, flags=re.DOTALL | re.IGNORECASE)]
+
+
+def attribute_values(text: str, names: tuple[str, ...] | str) -> list[tuple[str, str, bool]]:
+    """(name, value, quoted) wherever a text sets one of the attributes: name="…", name='…' or name=….
+
+    `names` is a tuple of attribute names, or a pattern for them.
+    """
+    which = names if isinstance(names, str) else "|".join(re.escape(name) for name in names)
+    pattern = rf"""(?<![\w$-])({which})\s*=\s*(?:\\?(["'])(.*?)\\?\2|([^\s"'`=<>\\]+))"""
+    return [
+        (match.group(1).lower(), match.group(3) if match.group(2) else match.group(4), bool(match.group(2)))
+        for match in re.finditer(pattern, text, flags=re.DOTALL | re.IGNORECASE)
+    ]
+
+
+def markup_css_sources(name: str, text: str) -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
+    """The CSS in a page, or in markup a script builds: <style> elements, style attributes, colour attributes."""
+    sources = [(f"{name} <style>", css_rules(block)) for block in raw_text_elements(text, "style")]
+    inline = [("style attribute", css_declarations(value)) for _, value, _ in attribute_values(text, ("style",))]
+    inline += [
+        (f"{attribute} attribute", [(attribute, value)]) for attribute, value, _ in attribute_values(text, COLOUR_ATTRIBUTES)
+    ]
+    if inline:
+        sources.append((f"{name} attributes", inline))
+    return sources
+
+
 # --- script reading for the colour contract ------------------------------------
 # A script may move, size and show things. The colour of a state belongs to a
 # class in a stylesheet. So what a script may do to presentation is a closed
@@ -223,7 +264,6 @@ def colours_in(value: str) -> tuple[list[str], list[str]]:
 # time. The contract is there to stop a second palette arriving by habit, not
 # to stop someone who sets out to defeat it.
 
-PRESENTATION_ATTRIBUTES = ("style", "fill", "stroke", "color", "stop-color", "flood-color", "lighting-color", "bgcolor")
 STYLESHEET_APIS = (
     "insertRule", "replaceSync", "adoptedStyleSheets", "CSSStyleSheet", "attributeStyleMap", "styleSheets",
     "cssText", "setProperty",
@@ -232,19 +272,18 @@ RUNS_TEXT_AS_CODE = (r"(?<![\w$.])eval\s*\(", r"\bnew\s+Function\b", r"\bdocumen
 
 
 def script_sources(folder: Path) -> list[tuple[str, str]]:
-    """Every piece of script in a UI folder: .js files, <script> elements and on*="" handlers in pages."""
+    """Every piece of script in a UI folder: .js files, <script> elements and on*= handlers in pages."""
     found: list[tuple[str, str]] = []
     for path in sorted(folder.iterdir()):
         if path.suffix == ".js":
             found.append((path.name, path.read_text(encoding="utf-8")))
         elif path.suffix == ".html":
             text = path.read_text(encoding="utf-8")
-            blocks = re.finditer(r"<script\b[^>]*>(.*?)</script>", text, flags=re.DOTALL | re.IGNORECASE)
-            for number, match in enumerate(blocks, 1):
-                if match.group(1).strip():
-                    found.append((f"{path.name} <script> {number}", match.group(1)))
-            for match in re.finditer(r"""\s(on[a-z]+)\s*=\s*(["'])(.*?)\2""", text, flags=re.DOTALL | re.IGNORECASE):
-                found.append((f"{path.name} {match.group(1)}=", match.group(3)))
+            for number, block in enumerate(raw_text_elements(text, "script"), 1):
+                if block.strip():
+                    found.append((f"{path.name} <script> {number}", block))
+            for handler, value, _ in attribute_values(text, r"on[a-z]+"):
+                found.append((f"{path.name} {handler}=", value))
     return found
 
 
@@ -316,10 +355,11 @@ def script_offences(script: str, allowed_style_properties: frozenset[str]) -> li
     if sum(1 for _, word in literals if word == "style") > len(injected):
         offences.append('"style" appears as a string outside a <style> element that is read as CSS')
     code = script
-    for template in injected:
-        code = code.replace(template, " ")
-    code = re.sub(r"<style[^>]*>.*?</style>", " ", code, flags=re.DOTALL | re.IGNORECASE)
-    code = re.sub(r"""style\s*=\s*\\?(["']).*?\1""", " ", code, flags=re.DOTALL)
+    for css in injected + raw_text_elements(script, "style"):
+        code = code.replace(css, " ")
+    for _, value, quoted in attribute_values(code, ("style",)):
+        if quoted:
+            code = code.replace(value, " ")
     for match in re.finditer(r"(?<![\w$.-])(style|fill|stroke|color|bgcolor)\s*:(?!:)", code):
         offences.append(f"`{match.group(1)}:` is a key or a label named like an attribute that carries style or colour")
 
@@ -332,22 +372,20 @@ def script_offences(script: str, allowed_style_properties: frozenset[str]) -> li
             offences.append(f"a script matches /{pattern}/")
 
     # 4. Markup a script builds is read as CSS, so its style and colour
-    #    attributes have to be fixed text: nothing interpolated, nothing joined.
-    attribute = re.compile(
-        r"""(?<![\w$-])(""" + "|".join(PRESENTATION_ATTRIBUTES) + r""")\s*=\s*\\?(["'])(.*?)\\?\2""", flags=re.DOTALL
-    )
-    for match in attribute.finditer(script):
-        value = match.group(3)
-        if "${" in value or re.search(r"""["'`]\s*\+|\+\s*["'`]""", value):
-            offences.append(f'{match.group(1)}="…" in markup is put together at run time: {value[:40]!r}')
+    #    attributes have to be fixed text: nothing interpolated, nothing joined,
+    #    whether the value is quoted in the markup or not.
+    for name, value, quoted in attribute_values(script, PRESENTATION_ATTRIBUTES):
+        joined = quoted and re.search(r"""["'`]\s*\+|\+\s*["'`]|^\s*\+|\+\s*$""", value)
+        if "${" in value or joined:
+            offences.append(f"{name}=… in markup is put together at run time: {value[:40]!r}")
     return offences
 
 
 def loaded_from_elsewhere(folder: Path, mount: str) -> list[str]:
-    """Stylesheets and scripts that are used without being files in this folder.
+    """Stylesheets, scripts and pages that are used without being files in this folder.
 
-    The contract reads the files in the folder. A stylesheet or a script that
-    comes from anywhere else is not read, so it may not be loaded.
+    The contract reads the files in the folder. What comes from anywhere else
+    is not read, so it may not be loaded.
     """
     def local(reference: str) -> bool:
         return reference.startswith(mount) and "/" not in reference[len(mount):] and (folder / reference[len(mount):]).is_file()
@@ -359,13 +397,18 @@ def loaded_from_elsewhere(folder: Path, mount: str) -> list[str]:
         text = path.read_text(encoding="utf-8")
         if path.suffix == ".html":
             for tag in re.findall(r"<script\b[^>]*>", text, flags=re.IGNORECASE):
-                source = re.search(r"""\bsrc\s*=\s*(["'])(.*?)\1""", tag)
-                if source and not local(source.group(2)):
-                    found.append(f"{path.name}: <script src={source.group(2)!r}>")
-            for tag in re.findall(r"<link\b[^>]*>", text, flags=re.IGNORECASE):
-                target = re.search(r"""\bhref\s*=\s*(["'])(.*?)\1""", tag)
-                if re.search(r"stylesheet|\bas\s*=\s*[\"']?style", tag, flags=re.IGNORECASE) and not (target and local(target.group(2))):
+                sources = [value for _, value, _ in attribute_values(tag, ("src",))]
+                if re.search(r"(?<![\w-])src\b", tag, flags=re.IGNORECASE) and not (sources and all(map(local, sources))):
                     found.append(f"{path.name}: {tag}")
+            for tag in re.findall(r"<link\b[^>]*>", text, flags=re.IGNORECASE):
+                targets = [value for _, value, _ in attribute_values(tag, ("href",))]
+                styles = re.search(r"""stylesheet|(?<![\w-])as\s*=\s*["']?style""", tag, flags=re.IGNORECASE)
+                if styles and not (targets and all(map(local, targets))):
+                    found.append(f"{path.name}: {tag}")
+            if re.search(r"<base\b", text, flags=re.IGNORECASE):
+                found.append(f"{path.name}: <base> moves every address on the page")
+        if path.suffix in {".html", ".js"} and re.search(r"(?<![\w$-])srcdoc\b", text, flags=re.IGNORECASE):
+            found.append(f"{path.name}: srcdoc holds a page that is not read")
         if re.search(r"@import\b", css_without_comments(text) if path.suffix == ".css" else text):
             found.append(f"{path.name}: @import")
         if path.suffix in {".html", ".js"}:
@@ -395,20 +438,7 @@ def _css_sources() -> list[tuple[str, list[tuple[str, list[tuple[str, str]]]]]]:
         if path.suffix == ".css":
             sources.append((path.name, css_rules(text)))
         if path.suffix in {".html", ".js"}:
-            for block in re.findall(r"<style[^>]*>(.*?)</style>", text, flags=re.DOTALL | re.IGNORECASE):
-                sources.append((f"{path.name} <style>", css_rules(block)))
-            inline = [
-                ("style attribute", css_declarations(match.group(2)))
-                for match in re.finditer(r"""style\s*=\s*(["'])(.*?)\1""", text, flags=re.DOTALL)
-            ]
-            inline += [
-                (f"{match.group(1)} attribute", [(match.group(1), match.group(3))])
-                for match in re.finditer(
-                    r"""(?<![\w-])(fill|stroke|stop-color|flood-color|lighting-color|color|bgcolor)\s*=\s*(["'])(.*?)\2""", text
-                )
-            ]
-            if inline:
-                sources.append((f"{path.name} attributes", inline))
+            sources += markup_css_sources(path.name, text)
     for where, script in script_sources(UI):
         for css in injected_stylesheets(script)[0]:
             sources.append((f"{where} injected <style>", css_rules(css)))
