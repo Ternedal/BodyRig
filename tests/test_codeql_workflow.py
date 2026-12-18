@@ -13,7 +13,7 @@ from bodyrig.repository_authority import (
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "codeql.yml"
 CHECKOUT_SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
-CODEQL_SHA = "915412ff23e8b7659517e607487dbeae018f2934"
+CODEQL_SHA = "536ab0cf61cdc964bbc218ac93b5274e7c297b2c"
 
 
 def _text() -> str:
