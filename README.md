@@ -1,6 +1,13 @@
 # BodyRig
 
-_Documentation baseline: 2026-11-11 · Photoreal V2 / V1 physical-convergence baseline._
+## BodyRig i Kaliv 2.0.23
+
+[Kalivs V1-manifest](https://github.com/Ternedal/ModelRig/issues/2275#issuecomment-8117607579) fra 27. december 2026
+medtager [den testede BodyRig-revision](https://github.com/Ternedal/BodyRig/commit/18defa5a3af6aa8379111fe121498e3f1146b586)
+i softwarekontrollen. Fysisk lighed, den digitale tvilling på M6-niveau og
+livevisning af kroppen på Android hører til [Kaliv Embodied](https://github.com/Ternedal/ModelRig/blob/main/docs/system/ADR-SYS-001_V1_AND_EMBODIED_RELEASES.md).
+De tre prøver står stadig åbne. Ved en fysisk prøve skal Windows og Quest bruge
+de samme validerede filer. Følg [den fysiske vejledning](HIGH-FIDELITY-PHYSICAL-RUNBOOK.md).
 
 BodyRig giver ModelRig en visuel og kropslig tilstedeværelse.
 
@@ -11,7 +18,7 @@ BodyRig giver ModelRig en visuel og kropslig tilstedeværelse.
 
 Den aktuelle arkitektur er samlet i **`docs/ARCHITECTURE.md`**. Runtime-kontrakten for BodyCue/Motor State står i **`docs/MOTOR_STATE.md`**. `HANDOFF.md` er den operationelle overgangs-/statusguide og må ikke bruges til at opfinde fysisk eller menneskelig evidens.
 
-## V1-mål
+## BodyRigs egne V1-mål
 
 Det normale high-fidelity flow er:
 
